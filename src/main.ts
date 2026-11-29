@@ -1216,10 +1216,9 @@ cmdEl.addEventListener("input", () => {
 
 document.addEventListener("mousedown", (event) => {
   const target = event.target as HTMLElement | null;
-  // 窗口四周有 10px 的透明留白，点到这里时窗口不会失焦，手动隐藏
-  if (target === document.body || target === document.documentElement) {
-    void invoke("hide_window");
-  }
+  // 窗口内外空白都不再关闭窗口：保持置顶，方便复制内容再粘回来。
+  // 收起只靠 Esc / Alt+Space / 中键。
+  void target;
 });
 
 // 按住顶栏空白处拖动窗口（输入框/按钮上不触发）

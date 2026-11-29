@@ -1633,10 +1633,9 @@ pub fn run() {    tauri::Builder::default()
                     activate(hwnd);
                 }
             }
-        } else if state.shown.load(Ordering::SeqCst) {
-            eprintln!("[gsh] blur -> hide");
-            hide_main(window.app_handle());
         }
+        // 失焦不隐藏：窗口保持置顶，方便从别处复制内容再粘贴回来。
+        // 收起只靠 Esc / Alt+Space / 中键 / 动作执行完。
     }
             WindowEvent::CloseRequested { api, .. } => {
                 eprintln!("[gsh] close requested");
