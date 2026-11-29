@@ -1,0 +1,26 @@
+{
+  "id": "upscale",
+  "title": "图片放大清晰化",
+  "aliases": ["upscale", "放大", "清晰化"],
+  "description": "把一张小图放大 4 倍并增强细节；默认输出到 L:\\Code\\upscale\\out",
+  "positional": "input",
+  "defaults": {
+    "python": "L:\\Code\\upscale\\.venv\\Scripts\\python.exe",
+    "script": "L:\\Code\\upscale\\upscale.py",
+    "model": "realesrgan-x4plus",
+    "out": "L:\\Code\\upscale\\out"
+  },
+  "params": [
+    { "key": "input", "label": "输入图片", "description": "原图路径" },
+    { "key": "model", "label": "模型", "description": "realesrgan-x4plus / anime" },
+    { "key": "out", "label": "输出目录", "description": "不存在会自动创建" }
+  ],
+  "steps": [
+    {
+      "type": "run",
+      "shell": true,
+      "terminal": true,
+      "command": "& \"{python}\" \"{script}\" -i \"{input}\" -o \"{out}\" -m {model}; Write-Host \"\"; Write-Host \"输出目录: {out}\" -ForegroundColor Green"
+    }
+  ]
+}

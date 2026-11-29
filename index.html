@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>gsh</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+    <script type="module" src="/src/main.ts" defer></script>
+  </head>
+
+  <body>
+    <main id="shell">
+      <header class="bar">
+        <span class="glyph">›</span>
+        <input
+          id="q"
+          autocomplete="off"
+          autocorrect="off"
+          autocapitalize="off"
+          spellcheck="false"
+          placeholder="搜索应用、文件，或输入 > 命令 / $ 设置"
+        />
+        <span id="badge" class="mode">APP</span>
+      </header>
+
+      <div class="body">
+        <ul id="list" role="listbox" aria-label="搜索结果"></ul>
+        <p id="empty" hidden>没有匹配项</p>
+
+        <aside id="preview" hidden>
+          <div id="preview-head"></div>
+          <pre id="preview-body"></pre>
+        </aside>
+
+        <section id="output" hidden>
+          <div id="output-head"></div>
+          <pre id="output-body"></pre>
+        </section>
+
+        <section id="form" hidden>
+          <header>
+            <div class="form-head-text">
+              <div id="form-title"></div>
+              <div id="form-sub"></div>
+            </div>
+            <div class="form-tools">
+              <button id="form-regen" type="button" hidden>重新生成命令</button>
+              <button id="form-reveal" type="button">输出目录</button>
+            </div>
+          </header>
+          <div id="form-fields"></div>
+          <label class="cmd-label" for="cmd">命令预览（可以直接改，改完点运行）</label>
+          <textarea id="cmd" spellcheck="false" wrap="soft"></textarea>
+          <div class="form-actions">
+            <button id="form-run" class="primary" type="button">运行</button>
+            <button id="form-cancel" type="button">返回</button>
+            <span class="form-hint">Ctrl+Enter 运行 · Esc 返回</span>
+          </div>
+          <div id="form-status" hidden></div>
+          <div id="form-gallery" hidden>
+            <div id="form-gallery-head">输出</div>
+            <div id="form-images"></div>
+          </div>
+        </section>
+      </div>
+
+      <footer id="foot"></footer>
+      <div id="toast" hidden></div>
+    </main>
+  </body>
+</html>

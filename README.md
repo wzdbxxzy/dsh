@@ -23,8 +23,7 @@ cd dsh; pnpm install; pnpm tauri build
 
 ## 截图
 
-> TODO: 放 1–2 张真实截图（`docs/assets/search.png`、`docs/assets/form.png`）。
-> 截图要求：窗口完整、背景用一张普通桌面，不要加箭头和文字标注。
+> TODO: 放 1–2 张真实截图（`docs/assets/search.png`、`docs/assets/form.png`）。> 截图要求：窗口完整、背景用一张普通桌面，不要加箭头和文字标注。
 
 ## 功能
 
@@ -104,6 +103,7 @@ powershell -File scripts\register-action.ps1 -Remove web
 ```
 
 ## 配置
+
 `%APPDATA%\gsh\config.json`，首次启动自动生成：
 
 ```json
