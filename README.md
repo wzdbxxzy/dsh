@@ -21,10 +21,6 @@ cd dsh; pnpm install; pnpm tauri build
 
 ---
 
-## 截图
-
-> TODO: 放 1–2 张真实截图（`docs/assets/search.png`、`docs/assets/form.png`）。> 截图要求：窗口完整、背景用一张普通桌面，不要加箭头和文字标注。
-
 ## 功能
 
 - `Alt+Space` 唤起，`Esc` / 再按一次 / 中键收起。窗口保持置顶，点别的窗口不会消失
