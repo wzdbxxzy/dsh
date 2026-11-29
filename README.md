@@ -4,7 +4,6 @@
 
 # dsh
 
-[![CI](https://github.com/wzdbxxzy/dsh/actions/workflows/ci.yml/badge.svg)](https://github.com/wzdbxxzy/dsh/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/wzdbxxzy/dsh?display_name=tag)](https://github.com/wzdbxxzy/dsh/releases)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D4)
