@@ -228,26 +228,46 @@ fn clips_hits(filter: &str) -> Vec<Hit> {
     }
     items.sort_by(|a, b| b.uses.cmp(&a.uses).then_with(|| a.title.cmp(&b.title)));
 
-    if items.is_empty() {
-        return vec![hint(if wanted.is_empty() {
-            "快速粘贴是空的；用 addclip 标题 | 分类 | 内容 添加"
-        } else {
-            "没有匹配的快速粘贴内容"
-        })];
-    }
+    let mut hits: Vec<Hit> = Vec::new();
 
-    items
-        .into_iter()
-        .map(|item| Hit {
-            id: format!("clip:{}", item.id),
-            title: item.title,
-            subtitle: format!("{} · {} · 用过 {} 次", item.category, item.preview, item.uses),
-            target: item.id,
-            kind: "clip".into(),
+    // 第一条永远是「保存当前剪贴板」，不用敲 addclip 也能存
+    if wanted.is_empty() {
+        hits.push(Hit {
+            id: "clip-save".into(),
+            title: "保存当前剪贴板到快速粘贴".into(),
+            subtitle: "把剪贴板里的文字存成一条记录".into(),
+            target: String::new(),
+            kind: "clip-save".into(),
             source: "builtin".into(),
             score: 0,
-        })
-        .collect()
+        });
+    }
+
+    if items.is_empty() {
+        if wanted.is_empty() {
+            hits.push(hint("还没有记录；先用 Ctrl+C 复制内容，再回车保存"));
+        } else {
+            hits.push(hint("没有匹配的快速粘贴内容"));
+        }
+        return hits;
+    }
+
+    hits.extend(items.into_iter().map(|item| Hit {
+        id: format!("clip:{}", item.id),
+        title: item.title,
+        // 第二行放内容本身（长内容截断），方便确认存的是不是想要的那条
+        subtitle: format!(
+            "{} · 用过 {} 次 · {}",
+            item.category,
+            item.uses,
+            item.preview
+        ),
+        target: item.id,
+        kind: "clip".into(),
+        source: "builtin".into(),
+        score: 0,
+    }));
+    hits
 }
 
 fn music_query(query: &str) -> Option<&str> {    let lower = query.to_lowercase();

@@ -373,9 +373,22 @@ fn tasks_dir() -> std::path::PathBuf {
 }
 
 fn tail_of(path: &Path, lines: usize, max_bytes: u64) -> String {
+    let readable = readable_log(path, max_bytes);
+    let recent: Vec<&String> = readable.iter().rev().take(lines).collect();
+    recent
+        .into_iter()
+        .rev()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// 把 JSON 事件流转成可读文本：只保留模型输出和错误，跳过步骤/计费/工具调用等噪音。
+fn readable_log(path: &Path, max_bytes: u64) -> Vec<String> {
     use std::io::{Read as _, Seek, SeekFrom};
+
     let Ok(mut file) = std::fs::File::open(path) else {
-        return String::new();
+        return Vec::new();
     };
     let len = file.metadata().map(|meta| meta.len()).unwrap_or(0);
     let start = len.saturating_sub(max_bytes);
@@ -399,6 +412,9 @@ fn tail_of(path: &Path, lines: usize, max_bytes: u64) -> String {
                         .and_then(|v| v.as_str())
                         .unwrap_or("执行出错");
                     readable.push(format!("[错误] {message}"));
+                } else if kind == "tool_use" {
+                    let tool = value.pointer("/part/tool").and_then(|v| v.as_str()).unwrap_or("tool");
+                    readable.push(format!("[工具] {tool}"));
                 } else if let Some(part) = value.pointer("/part/text").and_then(|v| v.as_str()) {
                     readable.push(part.to_string());
                 }
@@ -407,14 +423,137 @@ fn tail_of(path: &Path, lines: usize, max_bytes: u64) -> String {
         }
         readable.push(trimmed.to_string());
     }
+    readable
+}
 
-    let recent: Vec<&String> = readable.iter().rev().take(lines).collect();
-    recent
-        .into_iter()
+/// 从磁盘上的任务日志推断状态：最后一条事件是 step_finish/stop 或报错，就算已结束。
+fn log_summary(id: &str, path: &Path) -> Option<TaskInfo> {
+    let meta = std::fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?;
+    let mtime = modified
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let now = crate::music::now();
+
+    let lines = readable_log(path, 64 * 1024);
+    let tail: String = lines
+        .iter()
         .rev()
-        .map(String::as_str)
+        .take(4)
+        .rev()
+        .map(|s| s.replace('\n', " "))
         .collect::<Vec<_>>()
-        .join("\n")
+        .join("\n");
+
+    let first_line = lines.first().cloned().unwrap_or_default();
+    let title = first_line.chars().take(60).collect::<String>();
+    let title = if title.trim().is_empty() {
+        format!("任务 {id}")
+    } else {
+        title
+    };
+
+    // 最后一条原始事件决定状态
+    let mut last_type = String::new();
+    if let Ok(text) = std::fs::read_to_string(path) {
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                let kind = value.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                if kind == "error" {
+                    last_type = "error".into();
+                } else if kind == "step_finish"
+                    && value.pointer("/part/reason").and_then(|v| v.as_str()) == Some("stop")
+                {
+                    last_type = "stop".into();
+                }
+            }
+        }
+    }
+
+    let status = match last_type.as_str() {
+        "stop" => "done",
+        "error" => "failed",
+        _ if now.saturating_sub(mtime) < 180 => "running",
+        _ => "stopped",
+    };
+
+    Some(TaskInfo {
+        id: id.to_string(),
+        title,
+        status: status.to_string(),
+        pid: 0,
+        started: mtime.saturating_sub(1),
+        ended: mtime,
+        exit_code: None,
+        log: path.to_string_lossy().to_string(),
+        tail,
+        session: String::new(),
+    })
+}
+
+/// 读磁盘上的任务日志；已在内存里的任务以内存状态为准。
+fn disk_tasks(skip: &[String]) -> Vec<TaskInfo> {
+    let mut items = Vec::new();
+    let Ok(entries) = std::fs::read_dir(tasks_dir()) else {
+        return items;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("log") {
+            continue;
+        }
+        let Some(id) = path.file_stem().map(|s| s.to_string_lossy().to_string()) else {
+            continue;
+        };
+        if skip.iter().any(|s| s == &id) {
+            continue;
+        }
+        if let Some(info) = log_summary(&id, &path) {
+            items.push(info);
+        }
+    }
+    items
+}
+
+/// 清理旧的已结束任务：保留最近 `keep` 个日志，其余已结束的删掉。
+fn prune_tasks(live: &[String], keep: usize) -> usize {
+    let Ok(entries) = std::fs::read_dir(tasks_dir()) else {
+        return 0;
+    };
+    let mut logs: Vec<(u64, std::path::PathBuf, String, bool)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("log") {
+            continue;
+        }
+        let id = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let mtime = entry
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let running = live.iter().any(|s| s == &id)
+            || crate::music::now().saturating_sub(mtime) < 180;
+        logs.push((mtime, path, id, running));
+    }
+    logs.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut removed = 0;
+    for (index, (_, path, _, running)) in logs.iter().enumerate() {
+        if index < keep || *running {
+            continue;
+        }
+        if std::fs::remove_file(path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 fn spawn_task(app: &AppHandle, title: &str, mut cmd: Command) -> Result<String, String> {
@@ -486,29 +625,63 @@ fn spawn_task(app: &AppHandle, title: &str, mut cmd: Command) -> Result<String, 
 }
 
 #[tauri::command]
+fn task_forget(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    if let Ok(mut tasks) = state.tasks.lock() {
+        let running = tasks
+            .iter()
+            .find(|task| task.id == id)
+            .map(|task| task.status == "running" || task.status == "waiting")
+            .unwrap_or(false);
+        if running {
+            return Err("任务还在运行，先按 Del 停止".into());
+        }
+        tasks.retain(|task| task.id != id);
+    }
+    let path = tasks_dir().join(format!("{id}.log"));
+    if path.exists() {
+        std::fs::remove_file(&path).map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn task_list(state: State<'_, AppState>) -> Vec<TaskInfo> {
-    let tasks = state.tasks.lock().unwrap().clone();
-    tasks
-        .into_iter()
+    let mut tasks: Vec<TaskInfo> = state
+        .tasks
+        .lock()
+        .unwrap()
+        .iter()
         .rev()
-        .map(|mut task| {
-            task.tail = tail_of(Path::new(&task.log), 20, 6000);
-            if task.status == "running" {
-                if let Ok(meta) = std::fs::metadata(Path::new(&task.log)) {
-                    if let Ok(modified) = meta.modified() {
-                        if modified
-                            .elapsed()
-                            .map(|age| age.as_secs() > 120)
-                            .unwrap_or(false)
-                        {
-                            task.status = "waiting".into();
-                        }
+        .cloned()
+        .collect();
+
+    for task in &mut tasks {
+        task.tail = tail_of(Path::new(&task.log), 20, 6000);
+        if task.status == "running" {
+            if let Ok(meta) = std::fs::metadata(Path::new(&task.log)) {
+                if let Ok(modified) = meta.modified() {
+                    if modified
+                        .elapsed()
+                        .map(|age| age.as_secs() > 120)
+                        .unwrap_or(false)
+                    {
+                        task.status = "waiting".into();
                     }
                 }
             }
-            task
-        })
-        .collect()
+        }
+    }
+
+    // 补上磁盘上的历史任务（gsh 重启后内存里是空的）
+    let live: Vec<String> = tasks.iter().map(|task| task.id.clone()).collect();
+    let mut history = disk_tasks(&live);
+    prune_tasks(&live, 20);
+    let _ = &mut history;
+    tasks.extend(history);
+
+    tasks.sort_by(|a, b| b.started.cmp(&a.started));
+    tasks.truncate(30);
+    tasks
 }
 
 #[tauri::command]
@@ -842,6 +1015,38 @@ fn clips_list() -> Vec<clips::ClipView> {
 fn clip_add(title: String, category: String, value: String) -> Result<String, String> {
     let entry = clips::add(&title, &category, &value)?;
     Ok(format!("已保存：{}", entry.title))
+}
+
+#[tauri::command]
+fn clip_current() -> Result<String, String> {
+    let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+    let text = clipboard.get_text().map_err(|e| format!("读取剪贴板失败：{e}"))?;
+    if text.trim().is_empty() {
+        return Err("剪贴板是空的".into());
+    }
+    let title: String = text
+        .trim()
+        .lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take(24)
+        .collect();
+    let entry = clips::add(&title, "剪贴板", &text)?;
+    Ok(format!("已保存：{}", entry.title))
+}
+
+#[tauri::command]
+fn clip_preview(id: String) -> Result<String, String> {
+    let items = clips::load();
+    let entry = items
+        .iter()
+        .find(|item| item.id == id)
+        .ok_or("剪贴板条目不存在")?;
+    Ok(format!(
+        "[{}/{}]\n{}",
+        entry.category, entry.title, entry.value
+    ))
 }
 
 #[tauri::command]
@@ -1659,6 +1864,7 @@ pub fn run() {    tauri::Builder::default()
             image_data,
             task_list,
             task_stop,
+            task_forget,
             task_attach,
             task_reply,
             agent_start,
@@ -1666,7 +1872,9 @@ pub fn run() {    tauri::Builder::default()
             music_add,
             clips_list,
             clip_add,
+            clip_current,
             clip_copy,
+            clip_preview,
             clip_remove,
             clip_set_category,
             gsh_command,

@@ -193,6 +193,8 @@ function chipLabel(hit: Hit): string {
       return "粘贴";
     case "clip-add":
       return "粘贴";
+    case "clip-save":
+      return "保存";
     case "music-add":
       return "音乐";
     case "agent":
@@ -257,7 +259,9 @@ function rowFor(hit: Hit, isSelected: boolean, index: number): HTMLLIElement {
 
 function render(): void {
   badge.textContent = modeLabel();
-
+  // 快速粘贴列表时自动展开右侧内容预览
+  const clipMode = mode === "search" && /^(clip|粘贴|剪贴板|剪切板)(\s|$)/i.test(q.value.trim());
+  previewOpen = clipMode ? true : previewOpen;
   if (mode === "output") {
     outputEl.hidden = false;
     list.hidden = true;
@@ -307,6 +311,12 @@ function renderHits(): void {
   const hasHits = hits.length > 0;
   list.hidden = !hasHits;
   empty.hidden = hasHits;
+  const clipMode = hits.some((hit) => hit.kind === "clip" || hit.kind === "clip-save");
+  previewEl.hidden = !(previewOpen || clipMode);
+  if (clipMode) {
+    formEl.hidden = true;
+    void loadPreview();
+  }
 
   if (!hasHits) {
     empty.textContent = stats.scanning
@@ -375,7 +385,7 @@ function renderFooter(): void {
       hint("↑↓", "选择"),
       hint("↵", "日志"),
       hint("t", "接管"),
-      hint("Del", "停止"),
+      hint("Del", "停止 / 删除"),
       hint("Esc", "返回"),
       Object.assign(span(stats.gameMode ? "热键已暂停" : stats.hotkey), {
         className: "hotkey",
@@ -780,8 +790,7 @@ function taskStatusLabel(status: string): string {
     case "failed":
       return "失败";
     case "stopped":
-      return "已停止";
-    case "waiting":
+      return "已停止";    case "waiting":
       return "等待输入";
     default:
       return status;
@@ -849,7 +858,7 @@ function renderTasks(): void {
       ? "t 接管"
       : task.status === "running"
         ? "Del 停止"
-        : "↵ 日志";
+        : "↵ 日志 · Del 删除";
     row.append(chip);
 
     fragment.append(row);
@@ -921,7 +930,18 @@ async function attachTask(index = taskIndex): Promise<void> {
 
 async function stopTask(index = taskIndex): Promise<void> {
   const task = taskRows[index];
-  if (!task || ["done", "failed", "stopped"].includes(task.status)) return;
+  if (!task) return;
+  // 已结束的任务：Del 删除记录（含磁盘日志）
+  if (["done", "failed", "stopped"].includes(task.status)) {
+    try {
+      await invoke("task_forget", { id: task.id });
+      toast("已删除任务记录");
+      await refreshTasks();
+    } catch (error) {
+      toast(String(error));
+    }
+    return;
+  }
   try {
     await invoke("task_stop", { id: task.id });
     toast("已停止任务");
@@ -929,6 +949,14 @@ async function stopTask(index = taskIndex): Promise<void> {
   } catch (error) {
     toast(String(error));
   }
+}
+
+async function refreshClipList(): Promise<void> {
+  const query = q.value.trim();
+  if (!/^(clip|粘贴|剪贴板|剪切板)(\s|$)/i.test(query)) return;
+  selected = 0;
+  await run();
+  list.scrollTop = 0;
 }
 
 async function executeAction(target: string): Promise<void> {
@@ -1022,6 +1050,16 @@ async function activate(index = selected): Promise<void> {
     reset();
     return;
   }
+  if (hit.kind === "clip-save") {
+    try {
+      const message = await invoke<string>("clip_current");
+      toast(message);
+      void refreshClipList();
+    } catch (error) {
+      toast(String(error));
+    }
+    return;
+  }
   if (hit.kind === "clip") {
     try {
       const message = await invoke<string>("clip_copy", { id: hit.target });
@@ -1084,6 +1122,10 @@ function openActions(): void {
     actionItems.push({ id: "open", label: "在浏览器中搜索" });
   } else if (hit.kind === "setting") {
     actionItems.push({ id: "open", label: "打开设置页" });
+  } else if (hit.kind === "clip") {
+    actionItems.push({ id: "open", label: "复制到剪贴板" });
+  } else if (hit.kind === "clip-save") {
+    actionItems.push({ id: "open", label: "保存当前剪贴板" });
   } else {
     actionItems.push({ id: "open", label: "打开" });
     actionItems.push({ id: "reveal", label: "打开所在目录" });
@@ -1139,7 +1181,24 @@ async function runAction(): Promise<void> {
 
 async function loadPreview(): Promise<void> {
   const hit = hits[selected];
-  if (!previewOpen || !hit) return;
+  if (!hit) return;
+  if (mode === "search" && hit.kind === "clip") {
+    previewEl.hidden = false;
+    const id = ++previewSeq;
+    void invoke<string>("clip_preview", { id: hit.target })
+      .then((text) => {
+        if (id !== previewSeq) return;
+        previewHead.textContent = "快速粘贴内容";
+        previewBody.textContent = text;
+        previewBody.scrollTop = 0;
+      })
+      .catch((error) => {
+        previewBody.textContent = String(error);
+      });
+    return;
+  }
+  if (!previewOpen) return;
+
   const id = ++previewSeq;
   try {
     const data = await invoke<PreviewData>("preview_item", {
