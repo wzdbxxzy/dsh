@@ -240,6 +240,28 @@ fn open_hit(
                     .open_url(target.clone(), None::<&str>)
                     .map_err(|e| e.to_string())?;
             } else {
+                // Windows 11 的 .wav/.mp3 默认关联是商店里的 Microsoft Media Player，
+                // 从常驻进程直接 ShellExecute 常常静默失败，交给 explorer 打开更稳
+                let ext = target.to_lowercase().rsplit('.').next().unwrap_or("").to_string();
+                let is_audio = matches!(
+                    ext.as_str(),
+                    "wav" | "mp3" | "flac" | "m4a" | "ogg" | "aac" | "opus" | "wma"
+                );
+                if is_audio {
+                    let mut cmd = Command::new("explorer.exe");
+                    cmd.arg(&target);
+                    #[cfg(windows)]
+                    {
+                        use std::os::windows::process::CommandExt;
+                        cmd.creation_flags(0x0800_0000);
+                    }
+                    if cmd.spawn().is_ok() {
+                        eprintln!("[gsh] open audio via explorer: {target}");
+                        state.history.lock().unwrap().record(&title, &target, "file");
+                        hide_main(&app);
+                        return Ok(());
+                    }
+                }
                 app.opener()
                     .open_path(target.clone(), None::<&str>)
                     .map_err(|e| e.to_string())?;
@@ -263,6 +285,20 @@ fn preview_item(target: String, kind: String) -> PreviewData {
             title: file_name_of(&target),
             subtitle: String::new(),
             text: "无可预览内容".into(),
+        };
+    }
+
+    // 音频文件：预览只给提示，回车交给默认播放器
+    let lower = target.to_lowercase();
+    if matches!(
+        lower.rsplit('.').next().unwrap_or(""),
+        "wav" | "mp3" | "flac" | "m4a" | "ogg" | "aac" | "opus"
+    ) {
+        let meta = std::fs::metadata(&target).ok();
+        return PreviewData {
+            title: file_name_of(&target),
+            subtitle: meta.as_ref().map(|m| human_size(m.len())).unwrap_or_default(),
+            text: "音频文件 · 回车用默认播放器打开".into(),
         };
     }
 
@@ -1198,6 +1234,16 @@ fn show_at_cursor(app: &AppHandle) {
         None => return,
     };
 
+    // 已经显示时：只做「隐藏」，绝不能先挪位置/抢焦点，否则按下中键的瞬间会闪一下旧窗口
+    if app
+        .try_state::<AppState>()
+        .map(|state| state.shown.load(Ordering::SeqCst))
+        .unwrap_or(false)
+    {
+        toggle_window(app);
+        return;
+    }
+
     let mut point = POINT::default();
     let has_cursor = unsafe { GetCursorPos(&mut point) }.is_ok();
     let Ok(size) = window.outer_size() else {
@@ -1221,15 +1267,6 @@ fn show_at_cursor(app: &AppHandle) {
         }
         let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(x, y)));
     }
-    // 移动窗口不会让 WebView 重新聚焦；中键唤起时窗口常常还没激活，点外面收不到失焦事件。
-    // 先交给主线程抢前台拿焦点，再走正常的 show 流程。
-    let handle = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        if let Some(window) = handle.get_webview_window("main") {
-            let _ = window.set_focus();
-            force_foreground(&window);
-        }
-    });
     toggle_window(app);
 }
 

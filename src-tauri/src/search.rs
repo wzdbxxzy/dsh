@@ -93,6 +93,10 @@ pub fn search_all(
     }
 
     let mut hits = Vec::new();
+    // 直接输入/粘贴一个存在的文件路径（比如 L:\out\tts.wav）时，第一行就是打开它
+    if let Some(hit) = path_hit(query) {
+        return vec![hit];
+    }
     if let Some(hit) = url_hit(query) {
         hits.push(hit);
     }
@@ -341,6 +345,71 @@ fn is_domain(text: &str) -> bool {
                     .chars()
                     .all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
         })
+}
+
+fn path_hit(query: &str) -> Option<Hit> {
+    let raw = query.trim().trim_matches('"').trim_matches('\'');
+    if raw.len() < 3 || raw.contains('\n') {
+        return None;
+    }
+    let looks_like_path = raw.contains(":\\")
+        || raw.contains(":/")
+        || raw.starts_with("\\\\")
+        || raw.starts_with(".\\")
+        || raw.contains('\\');
+    if !looks_like_path {
+        return None;
+    }
+
+    let path = Path::new(raw);
+    if !path.exists() {
+        return None;
+    }
+
+    let title = path
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| raw.to_string());
+    let is_dir = path.is_dir();
+    let parent = path
+        .parent()
+        .map(|parent| parent.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let subtitle = if is_dir {
+        format!("文件夹 · {parent}")
+    } else {
+        format!("{} · {parent}", file_kind_label(path))
+    };
+
+    Some(Hit {
+        id: format!("path:{raw}"),
+        title,
+        subtitle,
+        target: raw.to_string(),
+        kind: if is_dir { "dir".into() } else { "file".into() },
+        source: "builtin".into(),
+        score: 0,
+    })
+}
+
+fn file_kind_label(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("")
+        .to_lowercase()
+        .as_str()
+    {
+        "wav" | "mp3" | "flac" | "m4a" | "ogg" | "aac" | "opus" => "音频",
+        "mp4" | "mkv" | "mov" | "avi" | "webm" => "视频",
+        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "svg" => "图片",
+        "pdf" => "PDF",
+        "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "txt" | "md" => "文档",
+        "zip" | "7z" | "rar" | "gz" => "压缩包",
+        "exe" | "bat" | "cmd" | "ps1" => "程序",
+        "py" | "rs" | "ts" | "js" | "json" | "toml" | "yaml" | "yml" | "sql" => "代码",
+        _ => "文件",
+    }
 }
 
 fn url_hit(query: &str) -> Option<Hit> {
